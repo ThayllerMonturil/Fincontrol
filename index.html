@@ -252,9 +252,9 @@ dialog form{padding:20px;display:grid;gap:14px}
 import { firebaseConfig } from './config.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
-  sendEmailVerification, sendPasswordResetEmail, signOut } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+  sendEmailVerification, sendPasswordResetEmail, signOut, deleteUser, reauthenticateWithCredential, EmailAuthProvider } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection,
-  setDoc, deleteDoc, onSnapshot, writeBatch, getDoc, updateDoc, arrayUnion, arrayRemove, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+  setDoc, deleteDoc, onSnapshot, writeBatch, getDoc, updateDoc, arrayUnion, arrayRemove, serverTimestamp, getDocs } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -508,7 +508,16 @@ function vAjustes(M){
     ${vCasa()}
     <div class="card"><div class="card-h"><h2>Conta</h2></div>
       <p class="note" style="margin:0 0 12px">Conectado como <b>${esc(S.user?.email||'')}</b>.</p>
-      <button class="btn" id="sair">Sair</button></div>
+      <div class="btns"><button class="btn" id="sair">Sair</button><a class="btn link" href="termos.html" target="_blank" rel="noopener">Termos e privacidade</a></div>
+      <div style="margin-top:16px;border-top:1px solid var(--line);padding-top:14px">
+        <button class="btn danger" id="excluirConta">Excluir minha conta</button>
+        <div class="confirm" id="excBox" hidden style="margin-top:10px">
+          <span>${S.membros.length>1?'Você sai desta casa e sua conta é apagada. Os lançamentos continuam para as outras pessoas da casa.':'Sua conta e <b>todos os lançamentos desta casa</b> serão apagados para sempre. Exporte um backup antes, se quiser guardar.'}</span>
+          <div class="f"><label for="excSenha">Digite sua senha para confirmar</label><input id="excSenha" type="password" autocomplete="current-password"></div>
+          <p class="err" id="excErr"></p>
+          <div class="btns"><button class="btn danger solid" id="excOk">Excluir definitivamente</button><button class="btn" id="excNao">Cancelar</button></div>
+        </div>
+      </div></div>
   </div>`;
 }
 
@@ -534,6 +543,9 @@ document.addEventListener('click',async e=>{
   if(t.id==='imp'){$('#impFile').value='';$('#impFile').click();return}
   if(t.id==='sair'){stopData();await signOut(auth);return}
   if(t.id==='convidar'){convidar();return}
+  if(t.id==='excluirConta'){$('#excBox').hidden=false;$('#excSenha').focus();return}
+  if(t.id==='excNao'){$('#excBox').hidden=true;return}
+  if(t.id==='excOk'){excluirConta(t);return}
   if(t.dataset.cancelconv){cancelarConvite(t.dataset.cancelconv);return}
   if(t.dataset.rmmembro){removerMembro(t.dataset.rmmembro);return}
   if(t.id==='instalar'&&installEvt){installEvt.prompt();installEvt=null;render();return}
@@ -677,6 +689,7 @@ function gateLogin(modo='entrar',msg=''){
       <div class="f"><label for="le">E-mail</label><input id="le" type="email" autocomplete="email" required></div>
       <div class="f"><label for="ls">Senha</label><input id="ls" type="password" autocomplete="${novo?'new-password':'current-password'}" minlength="6" required></div>
       <p class="err" id="lerr">${esc(msg)}</p>
+      ${novo?'<p class="note" style="margin:0">Ao criar a conta você concorda com os <a href="termos.html" target="_blank" rel="noopener" style="color:var(--accent)">Termos e a Política de Privacidade</a>.</p>':''}
       <button class="btn primary" type="submit">${novo?'Criar conta':'Entrar'}</button>
     </form>
     <div class="btns" style="justify-content:space-between">
@@ -738,6 +751,33 @@ async function removerMembro(uid){
   try{await updateDoc(doc(fs,'casas',S.casaId),{membros:arrayRemove(uid)});await deleteDoc(doc(fs,'casas',S.casaId,'membros',uid));toast('Pessoa removida.')}catch(err){fail(err)}
 }
 
+async function excluirConta(btn){
+  const u=auth.currentUser;if(!u)return;
+  const senha=$('#excSenha').value;const err=$('#excErr');err.textContent='';
+  if(!senha){err.textContent='Digite sua senha.';return}
+  btn.disabled=true;
+  try{await reauthenticateWithCredential(u,EmailAuthProvider.credential(u.email,senha))}
+  catch(e){btn.disabled=false;err.textContent=(e.code==='auth/invalid-credential'||e.code==='auth/wrong-password')?'Senha incorreta.':'Não foi possível confirmar agora. Verifique a internet.';return}
+  try{
+    const id=S.casaId,c=S.casa||{},outros=(c.membros||[]).filter(x=>x!==u.uid);
+    stopData();
+    if(outros.length){
+      await deleteDoc(doc(fs,'casas',id,'membros',u.uid));
+      const patch={membros:arrayRemove(u.uid)};if(c.dono===u.uid)patch.dono=outros[0];
+      await updateDoc(doc(fs,'casas',id),patch);
+    }else{
+      for(const sub of ['lancamentos','meses','config','membros']){
+        const snap=await getDocs(collection(fs,'casas',id,sub));
+        for(let k=0;k<snap.docs.length;k+=400){const b=writeBatch(fs);snap.docs.slice(k,k+400).forEach(d=>b.delete(d.ref));await b.commit()}
+      }
+      for(const e of (c.convites||[]))await deleteDoc(doc(fs,'convites',e)).catch(()=>{});
+      await deleteDoc(doc(fs,'casas',id));
+    }
+    await deleteDoc(doc(fs,'usuarios',u.uid));
+    await deleteUser(u);
+    showGate('<p>Sua conta e seus dados foram excluídos.</p>');
+  }catch(e){console.error(e);showGate(`<p>A exclusão não terminou (${esc(e.code||'erro')}). Entre de novo e tente outra vez, ou fale com o responsável pelo app.</p><button class="btn" id="eout">Sair</button>`);$('#eout').addEventListener('click',()=>signOut(auth))}
+}
 async function entrar(u){
   showGate('<p>Abrindo sua casa…</p>');
   try{

@@ -1,6 +1,6 @@
 // Service worker: deixa o app abrir sem internet.
 // Ao publicar uma versão nova, troque o número abaixo para os celulares baixarem os arquivos novos.
-const VERSAO = 'financas-v4';
+const VERSAO = 'financas-v5';
 const SHELL = ['./', './index.html', './config.js', './manifest.webmanifest', './termos.html',
   './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 const EXTERNOS = ['www.gstatic.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];

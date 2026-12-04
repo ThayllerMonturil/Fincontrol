@@ -781,12 +781,13 @@ async function excluirConta(btn){
 async function entrar(u){
   showGate('<p>Abrindo sua casa…</p>');
   try{
-    const us=await getDoc(doc(fs,'usuarios',u.uid));
+    const limite=(pr)=>Promise.race([pr,new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),15000))]);
+    const us=await limite(getDoc(doc(fs,'usuarios',u.uid)));
     if(us.exists()&&us.data().casa){startData(u,us.data().casa);return}
-    const cv=await getDoc(doc(fs,'convites',emailDe(u)));
+    const cv=await limite(getDoc(doc(fs,'convites',emailDe(u))));
     if(cv.exists()){gateConvite(u,cv.data());return}
     gateNova(u);
-  }catch(err){console.error(err);showGate(`<p>Não foi possível abrir seus dados. Verifique a internet e tente de novo.</p><button class="btn primary" id="retry">Tentar de novo</button>`);$('#retry').addEventListener('click',()=>entrar(u))}
+  }catch(err){console.error(err);showGate(`<p>Não foi possível abrir seus dados${err.message==='timeout'?' (o servidor demorou a responder)':''}. Verifique a internet e tente de novo. Se continuar, feche o app por completo e abra de novo.</p><button class="btn primary" id="retry">Tentar de novo</button><button class="btn link" id="rsair">Sair da conta</button>`);$('#retry').addEventListener('click',()=>entrar(u));$('#rsair').addEventListener('click',()=>signOut(auth))}
 }
 function gateNova(u){
   showGate(`<p>Bem-vindo! Vamos criar a sua casa: um espaço só seu para receitas, contas e investimentos. Ninguém mais vê esses dados, a não ser quem você convidar.</p>
